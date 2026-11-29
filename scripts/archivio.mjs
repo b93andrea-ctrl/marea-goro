@@ -5,7 +5,23 @@ import { mkdir, writeFile, access } from 'node:fs/promises';
 
 const STAZIONI = ['Porto Garibaldi', 'Cervia', 'Cattolica', 'Venezia'];
 const exists = p => access(p).then(() => true, () => false);
-const get = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`${r.status} ${url}`); return r.json(); };
+// scarica un JSON; se la fonte non risponde riprova (dopo 5 s, poi 10 s) e, se fallisce ancora,
+// l'errore dice QUALE fonte e perché (prima nel log c'era solo "fetch failed")
+const get = async (url, tentativi = 3) => {
+  const host = new URL(url).host;
+  for (let i = 1; ; i++) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } catch (e) {
+      const why = (e.cause && (e.cause.code || e.cause.message)) || e.message;
+      if (i >= tentativi) throw new Error(`${host}: ${why}${tentativi > 1 ? ` (dopo ${tentativi} tentativi)` : ''}`);
+      console.log(`  ${host} non risponde (${why}), riprovo…`);
+      await new Promise(ok => setTimeout(ok, 5000 * i));
+    }
+  }
+};
 
 await mkdir('data/adriac', { recursive: true });
 await mkdir('data/meteo', { recursive: true });
@@ -48,7 +64,7 @@ try {
     const slots = Array.from({ length: 48 }, (_, i) => d0 + i * 1800e3);
     const rows = [];
     for (let i = 0; i < slots.length; i += 8) {
-      const part = await Promise.all(slots.slice(i, i + 8).map(t => get(url(t)).then(j => {
+      const part = await Promise.all(slots.slice(i, i + 8).map(t => get(url(t), 1).then(j => { // 48 richieste: qui un tentativo solo
         const v = id => { const r = (j || []).find(x => x.idstazione === id); return r && r.value != null ? +r.value : null; };
         return [new Date(t).toISOString(), v(IDS.pg), v(IDS.cervia), v(IDS.cattolica)];
       }).catch(() => [new Date(t).toISOString(), null, null, null])));

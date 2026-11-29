@@ -41,14 +41,18 @@ export async function calcolaPrevisione({ src, model, get, now = Date.now() }) {
   const emissions = keys.map(k => ({ t0: Date.parse(k), series: conv(st.previsioni[k]) }));
   const fc = { latest: emissions[emissions.length - 1].series, prev: emissions.length > 1 ? emissions[emissions.length - 2].series : [], emissions };
   // meteo ECMWF sui tre punti del modello (come fetchMet nell'app)
+  //    se Open-Meteo non risponde si salva comunque la previsione, solo con Adriac corretta (come fa l'app)
   const P = model.points;
-  const mj = await get(`https://api.open-meteo.com/v1/forecast?latitude=${P.map(p => p[0]).join(',')}&longitude=${P.map(p => p[1]).join(',')}&hourly=pressure_msl,wind_speed_10m,wind_direction_10m&models=ecmwf_ifs025&past_days=3&forecast_days=4&timezone=UTC&wind_speed_unit=ms`);
-  const met = (Array.isArray(mj) ? mj : [mj]).map(p => { const h = p.hourly; return h.time.map((ts, i) => [Date.parse(ts + 'Z'), h.pressure_msl[i], h.wind_speed_10m[i], h.wind_direction_10m[i]]).filter(r => r[1] != null && r[2] != null && r[3] != null); });
+  let met = null, meteoErr = null;
+  try {
+    const mj = await get(`https://api.open-meteo.com/v1/forecast?latitude=${P.map(p => p[0]).join(',')}&longitude=${P.map(p => p[1]).join(',')}&hourly=pressure_msl,wind_speed_10m,wind_direction_10m&models=ecmwf_ifs025&past_days=3&forecast_days=4&timezone=UTC&wind_speed_unit=ms`);
+    met = (Array.isArray(mj) ? mj : [mj]).map(p => { const h = p.hourly; return h.time.map((ts, i) => [Date.parse(ts + 'Z'), h.pressure_msl[i], h.wind_speed_10m[i], h.wind_direction_10m[i]]).filter(r => r[1] != null && r[2] != null && r[3] != null); });
+  } catch (e) { meteoErr = e.message; console.log('  meteo per il nostro modello non disponibile:', e.message); }
   // stessa sequenza di render()
   const adr = E.blendAdriac(obs, fc, now);
   const nc = E.nowcast(obs, adr.series, now);
   const cfA = E.correctedForecast(obs, { latest: adr.series, prev: fc.prev }, now, nc);
-  let ours = null; try { ours = E.ourForecast(obs, met, now); } catch (e) { }
+  let ours = null; if (met) try { ours = E.ourForecast(obs, met, now); } catch (e) { }
   const fused = E.fuseForecast(ours, adr, cfA, now);
   const fusa = fused ? fused.series : cfA ? cfA.series : null;
   // ore intere da adesso a +72 h
@@ -62,6 +66,7 @@ export async function calcolaPrevisione({ src, model, get, now = Date.now() }) {
   }
   return {
     emessa: new Date(now).toISOString(), ultima_lettura: new Date(lastPG).toISOString(), letture_cervia: cervia,
+    ...(meteoErr ? { meteo_mancante: meteoErr } : {}),
     modello: model.version || 1, peso_adriac: fused ? Math.round(fused.wA * 100) / 100 : null,
     pesi_emissioni: adr.weights ? Object.fromEntries(keys.map((k, i) => [k.slice(0, 10), Math.round(adr.weights[i] * 100) / 100])) : null,
     ore, ...col
