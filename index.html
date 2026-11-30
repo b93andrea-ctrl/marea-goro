@@ -132,6 +132,19 @@ table.po .pill{font-size:.66rem;padding:2px 7px}
 .fish .w .i{color:var(--muted);font-size:.78rem}
 .fish .w.ok b{color:var(--sea)} .fish .w.meh b{color:var(--sand)} .fish .w.bad b{color:var(--crit)}
 .fish .none{font-size:.82rem;color:var(--muted)}
+/* recinti pescabili per giorno (semaforo) */
+.rz{margin:4px 0 6px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rz .q{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.rq{font-size:.66rem;font-weight:600;padding:3px 7px;border-radius:6px;color:#fff;letter-spacing:.2px;white-space:nowrap}
+.rq.ok{background:#3f9e68} .rq.meh{background:#e3b23c;color:#3a2a00} .rq.no{background:#d64541}
+.rz .piu{font-size:.7rem;color:var(--muted);margin-left:2px}
+.rz .det{display:none;margin-top:6px;border-left:2px solid var(--line);padding-left:8px}
+.rz.open .det{display:block}
+.rz .r{display:grid;grid-template-columns:12px 1fr auto;gap:1px 8px;font-size:.82rem;padding:4px 0;align-items:baseline}
+.rz .r i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.rz .r b{font-family:var(--display);font-weight:500;white-space:nowrap}
+.rz .r .n2{grid-column:2/-1;color:var(--muted);font-size:.74rem}
+.rz .vai{display:inline-block;margin-top:4px;font-size:.76rem;color:var(--sea);text-decoration:none;font-weight:500}
 .windyctl{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
 .windyctl button{padding:6px 10px;font-size:.78rem;border-radius:999px}
 .windyctl button.on{background:var(--sea);color:#fff;border-color:var(--sea)}
@@ -1397,6 +1410,60 @@ document.querySelectorAll('.windyctl button').forEach(b=>b.addEventListener('cli
    Livello: fino a ~48 h la curva usata dal grafico (misurato → stima → Adriac corretta), poi marea astronomica.
    Giorno: da 1 h prima dell'alba a 1 h dopo il tramonto (Open-Meteo). Per ogni finestra: vento e raffiche massimi,
    direzione, pioggia; giudizio: favorevole (vento < 20 e raffiche < 30 km/h, pioggia < 1 mm/h), vento moderato (vento < 30), condizioni difficili. */
+/* ---------- recinti pescabili (regole confermate sul campo) ----------
+   Acqua a metà recinto: <40 cm rosso (la barca tocca), 40–60 giallo, 60–100 verde, 100–130 giallo (difficoltosa), >130 rosso.
+   Pescabile = almeno metà recinto tra 40 e 130 cm per almeno 2 ore, con la luce. Verde se almeno 2 ore sono anche comode (60–100). */
+const ZP = { min:0.40, max:1.30, att:0.60, alto:1.00, quota:0.5, durata:2*3600e3 };
+let RZ = null;
+const nomeLungo = n => n.replace('Impianto Vecchio/ Mistrin','Impianto Vecchio/Mistrin').replace('2o e 3o Pezzo','2° e 3° Pezzo').replace('1o Pezzo','1° Pezzo');
+const nomeCorto = n => ({'Impianto Vecchio/ Mistrin':'I.V./Mistrin','Associazione':'Associaz.','2o e 3o Pezzo':'2°-3° Pezzo','1o Pezzo':'1° Pezzo'})[n] || n;
+async function caricaRecinti(){
+  try{
+    const [g, fc] = await Promise.all([ fetch('data/fondali.json').then(r=>r.json()), fetch('data/recinti.json').then(r=>r.json()) ]);
+    const toUTM=(lat,lon,zone)=>{ const a=6378137,f=1/298.257223563,k0=0.9996,e2=f*(2-f),ep2=e2/(1-e2); const p=lat*Math.PI/180,l=lon*Math.PI/180,l0=((zone-1)*6-180+3)*Math.PI/180; const N=a/Math.sqrt(1-e2*Math.sin(p)**2),T=Math.tan(p)**2,C=ep2*Math.cos(p)**2,A=Math.cos(p)*(l-l0); const M=a*((1-e2/4-3*e2**2/64-5*e2**3/256)*p-(3*e2/8+3*e2**2/32+45*e2**3/1024)*Math.sin(2*p)+(15*e2**2/256+45*e2**3/1024)*Math.sin(4*p)-(35*e2**3/3072)*Math.sin(6*p)); return [k0*N*(A+(1-T+C)*A**3/6+(5-18*T+T*T+72*C-58*ep2)*A**5/120)+500000, k0*(M+N*Math.tan(p)*(A*A/2+(5-T+9*C+4*C*C)*A**4/24+(61-58*T+T*T+600*C-330*ep2)*A**6/720))]; };
+    const b=atob(g.z), u=new Uint8Array(b.length); for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); const Z=new Int16Array(u.buffer), U=g.utm;
+    RZ = fc.features.map(f=>{ const poly=f.geometry.coordinates[0].slice(0,-1).map(([lo,la])=>toUTM(la,lo,33)); const xs=poly.map(p=>p[0]), ys=poly.map(p=>p[1]); const out=[];
+      for(let y=Math.max(0,Math.floor((U.y0-Math.max(...ys))/U.res)); y<=Math.min(U.h-1,Math.ceil((U.y0-Math.min(...ys))/U.res)); y++) for(let x=Math.max(0,Math.floor((Math.min(...xs)-U.x0)/U.res)); x<=Math.min(U.w-1,Math.ceil((Math.max(...xs)-U.x0)/U.res)); x++){
+        const E=U.x0+(x+0.5)*U.res, N=U.y0-(y+0.5)*U.res; let c=false; for(let a=0,b2=poly.length-1;a<poly.length;b2=a++){ const [xa,ya]=poly[a],[xb,yb]=poly[b2]; if(((ya>N)!==(yb>N)) && (E<(xb-xa)*(N-ya)/(yb-ya)+xa)) c=!c; }
+        if(c && Z[y*U.w+x]!==-32768) out.push(Z[y*U.w+x]/100); }
+      return { nome:f.properties.nome, z:Float32Array.from(out).sort() }; });
+    // ordine scelto: 1°, 2°-3°, Impianto Vecchio/Mistrin, Associazione, Crocai, 401/402
+    const ORD = ['1o Pezzo','2o e 3o Pezzo','Impianto Vecchio/ Mistrin','Associazione','Crocai','401/402'];
+    const pos = n => { const i=ORD.indexOf(n); return i<0 ? 99 : i; };
+    RZ.sort((a,b)=>pos(a.nome)-pos(b.nome));
+    renderFish();
+  }catch(e){}
+}
+function statoRecinto(r, from, to, now, lvl){
+  const v=r.z, n=v.length; if(!n) return null;
+  const conta=(x,incl)=>{ let a=0,b=n; while(a<b){ const m=(a+b)>>1; if(incl ? v[m]<=x : v[m]<x) a=m+1; else b=m; } return a; };
+  const runs=[]; let run=null, medMin=9, medMax=-9;
+  for(let t=Math.ceil(from/600e3)*600e3; t<=to; t+=600e3){
+    if(t<now-600e3) continue; const lv=lvl(t); if(lv==null) continue;
+    const q=(conta(lv-ZP.min,true)-conta(lv-ZP.max,false))/n, med=lv-v[n>>1]; medMin=Math.min(medMin,med); medMax=Math.max(medMax,med);
+    if(q>=ZP.quota){ if(!run) run={a:t,b:t,comodo:[],alto:[],basso:[]}; run.b=t; if(med>=ZP.att && med<=ZP.alto) run.comodo.push(t); if(med>ZP.alto) run.alto.push(t); if(med<ZP.att) run.basso.push(t); }
+    else if(run){ runs.push(run); run=null; }
+  }
+  if(run) runs.push(run);
+  const buoni=runs.filter(x=>x.b-x.a>=ZP.durata);
+  if(!buoni.length) return { cls:'no', ore:'—', nota: medMin>ZP.max ? 'Troppa acqua' : medMax<ZP.min ? 'Troppo bassa, la barca tocca' : 'Meno di 2 ore' };
+  const x=buoni.sort((p,q)=>(q.b-q.a)-(p.b-p.a))[0];
+  // tratto comodo più lungo (acqua tra 60 e 100 cm)
+  let best=0, lun=0, prev=null; for(const t of x.comodo){ lun = (prev!=null && t-prev===600e3) ? lun+600e3 : 0; best=Math.max(best,lun); prev=t; }
+  const note=[]; if(x.alto.length) note.push(x.alto[0]===x.a ? `difficoltosa fino alle${fmtT(new Date(x.alto[x.alto.length-1]+600e3))}` : `acqua alta dalle ${fmtT(new Date(x.alto[0]))}`);
+  if(x.basso.length) note.push(`al limite dalle ${fmtT(new Date(x.basso[0]))}`);
+  return { cls: best>=ZP.durata ? 'ok' : 'meh', ore:`${fmtT(new Date(x.a))}–${fmtT(new Date(x.b+600e3))}`, nota: cap(note.join(' · ')) || 'Comoda tutto il tempo', t:x.a };
+}
+function bloccoRecinti(from, to, now, lvl, astroOnly){
+  if(!RZ) return '<div class="rz"><span class="piu">Recinti: calcolo…</span></div>';
+  const st = RZ.map(r=>({ r, s:statoRecinto(r, from, to, now, lvl) })).filter(x=>x.s);
+  if(!st.length) return '';
+  const chips = st.map(x=>`<span class="rq ${x.s.cls}">${nomeCorto(x.r.nome)}</span>`).join('');
+  const det = st.map(x=>`<div class="r"><i style="background:${x.s.cls==='ok'?'#3f9e68':x.s.cls==='meh'?'#e3b23c':'#d64541'}"></i><span>${nomeLungo(x.r.nome)}</span><b>${x.s.ore}</b><span class="n2">${x.s.nota}</span></div>`).join('');
+  const tMappa = (st.find(x=>x.s.t)||{s:{t:from+3*3600e3}}).s.t + 3*600e3;
+  return `<div class="rz" onclick="this.classList.toggle('open')"><div class="q">${chips}<span class="piu">›</span></div><div class="det">${det}${astroOnly?'<div class="n2" style="font-size:.72rem;color:var(--muted)">Solo marea astronomica: il meteo può cambiare gli orari.</div>':''}<a class="vai" href="fondali.html?modo=pesca&t=${tMappa}" onclick="event.stopPropagation()">Vedi sulla mappa ›</a></div></div>`;
+}
+setTimeout(caricaRecinti, 1500); // dopo il primo disegno, così l'avvio resta veloce
 let fishState = { week:null, lo:-20, hi:20 };
 try{ const c=JSON.parse(localStorage.getItem('fish-range')||'null'); if(c){ fishState.lo=c.lo; fishState.hi=c.hi; } }catch(e){}
 function renderFish(){
@@ -1424,7 +1491,8 @@ function renderFish(){
     if(cur) wins.push(cur);
     const good = wins.filter(w=>w.b-w.a>=2*3600e3); // sotto le 2 ore non vale la pena
     const astroOnly = from > now+46*3600e3;
-    html += `<div class="fd${di===0?' today':''}"><h3><span>${fmtDay.format(new Date(d.rise))}</span>${di===0?`<small>Alba ${fmtT(new Date(d.rise))} · tramonto ${fmtT(new Date(d.set))}</small>`:''}</h3>`;
+    html += `<div class="fd${di===0?' today':''}"><h3><span>${fmtDay.format(new Date(d.rise))}</span>${di===0?`<small>Alba ${fmtT(new Date(d.rise))} · tramonto ${fmtT(new Date(d.set))}</small>`:''}</h3>`
+    html += bloccoRecinti(from, to, now, lvl, astroOnly);
     if(!good.length){ html += `<div class="none">${to<now?'Giornata passata.':(wins.length?'Nessuna finestra di almeno 2 ore.':'Nessuna finestra: di giorno il livello resta fuori dalle soglie.')}</div></div>`; return; }
     for(const w of good){
       let spd=0, gust=0, rain=0, dirs=[], n=0;

@@ -62,6 +62,10 @@ th b{color:var(--fg);font-weight:600}
 .leaflet-popup-content{font-family:var(--font);margin:10px 14px}
 .leaflet-popup.libera{margin-bottom:0} .leaflet-popup.libera .leaflet-popup-tip-container{display:none}
 .leaflet-container{font-family:var(--font)}
+[hidden]{display:none!important}
+.modo{display:flex;gap:6px;margin:-2px 2px 8px}
+.modo button{font:inherit;font-size:.78rem;font-weight:500;border:1px solid var(--sand);background:var(--card);color:var(--fg);border-radius:999px;padding:5px 12px;cursor:pointer}
+.modo button.on{background:var(--sea);border-color:var(--sea);color:var(--card)}
 </style>
 </head>
 <body>
@@ -83,10 +87,14 @@ th b{color:var(--fg);font-weight:600}
 </section>
 
 <div id="map"></div>
-<div class="leg">
+<div class="modo"><button type="button" data-m="fondo" class="on">Profondità</button><button type="button" data-m="pesca">Pescabilità</button></div><div class="leg" id="legFondo">
   <span><i style="background:#e9d29a"></i>Fuori</span><span><i style="background:#bfe8ee"></i>&lt;10</span><span><i style="background:#7cc6d9"></i>10–20</span>
   <span><i style="background:#3d93be"></i>20–40</span><span><i style="background:#1d5e94"></i>40–80</span><span><i style="background:#0f2a5a"></i>&gt;80 cm</span>
   <span style="margin-left:auto">Tocca un punto · ingrandisci per i nomi</span>
+</div>
+<div class="leg" id="legPesca" hidden>
+  <span><i style="background:#e9d29a"></i>Fuori</span><span><i style="background:#d64541"></i>&lt;40</span><span><i style="background:#f0c440"></i>40–60</span><span><i style="background:#4fb37a"></i>60–100</span><span><i style="background:#f0c440"></i>100–130</span><span><i style="background:#d64541"></i>&gt;130 cm</span>
+  <span style="margin-left:auto">Acqua per pescare in barca</span>
 </div>
 
 <section class="card">
@@ -190,7 +198,7 @@ th b{color:var(--fg);font-weight:600}
     MINS=[]; let prev=null, cur=null; for(let t=T0; t<=T0+72*3600e3; t+=PASSO){ const v=saccaAt(t); if(v==null) continue; if(prev && cur && cur.v<prev.v && cur.v<=v && cur.v<0.15) MINS.push(cur); prev=cur; cur={t,v}; }
     // scala sotto la barra: i giorni della settimana a mezzogiorno
     const sc=$('scala'); let h='<span style="left:0">Adesso</span>';
-    for(let d=new Date(T0); ; ){ d.setDate(d.getDate()+1); d.setHours(12,0,0,0); const k=(d.getTime()-T0)/PASSO; if(k>PASSI-20) break; if(k>40) h+=`<span style="left:${(k/PASSI*100).toFixed(1)}%">${cap(d.toLocaleDateString('it-IT',{weekday:'short'}))}</span>`; }
+    for(let d=new Date(T0); ; ){ d.setDate(d.getDate()+1); d.setHours(12,0,0,0); const k=(d.getTime()-T0)/PASSO; if(k>PASSI-20) break; if(k>PASSI*0.17) h+=`<span style="left:${(k/PASSI*100).toFixed(1)}%">${cap(d.toLocaleDateString('it-IT',{weekday:'short'}))}</span>`; }
     sc.innerHTML=h;
   }
   /* ---- disegno ---- */
@@ -202,8 +210,13 @@ th b{color:var(--fg);font-weight:600}
      - i colori sono in una tabella pronta (un colore per ogni centimetro d'acqua);
      - mentre si trascina si ridisegna al massimo una volta per fotogramma; elenco e finestrella quando si lascia la barra. */
   let SPARK=null, TELA=null, CTX=null, IMG=null, PIX=null, PZ=null;
-  const LUT0=60, LUT=new Uint32Array(800); // indice = cm d'acqua + 60 (da −60 a +740 cm)
-  (function(){ const v=new DataView(new ArrayBuffer(4)); for(let k=0;k<LUT.length;k++){ const d=(k-LUT0)/100; if(d<-0.6){ LUT[k]=0; continue; } const c=colore(d); v.setUint8(0,c[0]); v.setUint8(1,c[1]); v.setUint8(2,c[2]); v.setUint8(3,d<=0?220:175); LUT[k]=v.getUint32(0,true); } })();
+  const LUT0=60, LUT=new Uint32Array(800), LUTP=new Uint32Array(800); // indice = cm d'acqua + 60 (da −60 a +740 cm)
+  // semaforo per pescare in barca (regole confermate sul campo): <40 rosso, 40–60 giallo, 60–100 verde, 100–130 giallo, >130 rosso
+  const colPesca = d => d<=0 ? [233,210,154] : d<0.40 ? [214,69,65] : d<0.60 ? [240,196,64] : d<=1.00 ? [79,179,122] : d<=1.30 ? [240,196,64] : [214,69,65];
+  let MODO = new URLSearchParams(location.search).get('modo')==='pesca' ? 'pesca' : 'fondo';
+  const colAttuale = d => MODO==='pesca' ? colPesca(d) : colore(d);
+  (function(){ const v=new DataView(new ArrayBuffer(4)); for(let k=0;k<LUT.length;k++){ const d=(k-LUT0)/100; if(d<-0.6){ LUT[k]=0; continue; } const c=colore(d); v.setUint8(0,c[0]); v.setUint8(1,c[1]); v.setUint8(2,c[2]); v.setUint8(3,d<=0?220:175); LUT[k]=v.getUint32(0,true);
+    const c2=colPesca(d); v.setUint8(0,c2[0]); v.setUint8(1,c2[1]); v.setUint8(2,c2[2]); LUTP[k]=v.getUint32(0,true); } })();
   function graficoBase(){
     const t0=T0, t1=T0+PASSI*PASSO, xs=tt=>(tt-t0)/(t1-t0)*320; const pts=[]; for(let tt=t0;tt<=t1;tt+=3*PASSO){ const v=saccaAt(tt); if(v!=null) pts.push([tt,v]); }
     if(!pts.length) return;
@@ -221,8 +234,8 @@ th b{color:var(--fg);font-weight:600}
       const Tela=L.ImageOverlay.extend({ _initImage(){ const c=this._image=TELA; L.DomUtil.addClass(c,'leaflet-image-layer'); if(this._zoomAnimated) L.DomUtil.addClass(c,'leaflet-zoom-animated'); } });
       overlay=new Tela('',AREA).addTo(map); recinti.forEach(r=>r.layer.bringToFront());
     }
-    const L0=Math.round(lv*100)+LUT0, n=PZ.length, top=LUT.length-1;
-    for(let k=0;k<n;k++){ const z=PZ[k]; if(z===-32768){ PIX[k]=0; continue; } let j=L0-z; PIX[k]= j<0 ? 0 : LUT[j>top?top:j]; }
+    const tab = MODO==='pesca' ? LUTP : LUT, L0=Math.round(lv*100)+LUT0, n=PZ.length, top=tab.length-1;
+    for(let k=0;k<n;k++){ const z=PZ[k]; if(z===-32768){ PIX[k]=0; continue; } let j=L0-z; PIX[k]= j<0 ? 0 : tab[j>top?top:j]; }
     CTX.putImageData(IMG,0,0);
   }
   function disegna(leggero){
@@ -233,7 +246,7 @@ th b{color:var(--fg);font-weight:600}
     dipingi(lv);
     if(leggero) return;
     // elenco recinti
-    $('lista').innerHTML = recinti.map((r,ri)=>{ const d=mediana(ri,lv); const c=d==null?[200,200,200]:colore(d); return `<div class="rec" data-i="${ri}"><span class="n">${corto(r.nome)}</span><span class="v"><i style="background:rgb(${c})"></i>${d==null?'—':cm(d)}</span></div>`; }).join('');
+    $('lista').innerHTML = recinti.map((r,ri)=>{ const d=mediana(ri,lv); const c=d==null?[200,200,200]:colAttuale(d); return `<div class="rec" data-i="${ri}"><span class="n">${corto(r.nome)}</span><span class="v"><i style="background:rgb(${c})"></i>${d==null?'—':cm(d)}</span></div>`; }).join('');
     document.querySelectorAll('.rec').forEach(el=>el.onclick=()=>{ map.fitBounds(recinti[+el.dataset.i].layer.getBounds(),{padding:[30,30]}); $('map').scrollIntoView({behavior:'smooth',block:'center'}); });
     if(sonda){ sonda.setPopupContent(testoPunto()); posiziona(); }
   }
@@ -277,6 +290,9 @@ th b{color:var(--fg);font-weight:600}
   }
 
   /* ---- comandi ---- */
+  function aggiornaModo(){ document.querySelectorAll('.modo button').forEach(b=>b.classList.toggle('on', b.dataset.m===MODO)); $('legPesca').hidden=MODO!=='pesca'; $('legFondo').hidden=MODO==='pesca'; }
+  document.querySelectorAll('.modo button').forEach(b=>b.onclick=()=>{ MODO=b.dataset.m; aggiornaModo(); disegna(); });
+  aggiornaModo();
   $('ora').oninput=disegnaPresto;
   $('ora').onchange=()=>disegna();
   $('ora0').onclick=()=>{ $('ora').value=0; disegna(); };
@@ -287,8 +303,12 @@ th b{color:var(--fg);font-weight:600}
   (async()=>{
     const [g, fc] = await Promise.all([ fetch('data/fondali.json').then(r=>r.json()), fetch('data/recinti.json').then(r=>r.json()) ]);
     BOX=g.area; avviaMappa();
+    const ORD=['1o Pezzo','2o e 3o Pezzo','Impianto Vecchio/ Mistrin','Associazione','Crocai','401/402'], pos=n=>{ const i=ORD.indexOf(n); return i<0?99:i; };
+    fc.features.sort((a,b)=>pos(a.properties.nome)-pos(b.properties.nome));
     recinti=fc.features.map(f=>{ const c=f.geometry.coordinates[0]; const layer=L.polygon(c.map(([lo,la])=>[la,lo]),{color:'#ff3b30',weight:2.5,fill:false,interactive:false}).addTo(map); layer.bindTooltip(corto(f.properties.nome),{permanent:true,direction:'center',className:'lbl'}); return { nome:f.properties.nome, coords:c.slice(0,-1), layer }; });
-    prepara(g); await caricaMarea(); disegna(); tabellaBasse();
+    prepara(g); await caricaMarea();
+    const tq=+new URLSearchParams(location.search).get('t'); if(tq>T0) $('ora').value=Math.min(PASSI,Math.round((tq-T0)/PASSO)); // aperta dagli Orari di pesca: va all'ora del recinto
+    disegna(); tabellaBasse();
   })();
 })();
 </script>
